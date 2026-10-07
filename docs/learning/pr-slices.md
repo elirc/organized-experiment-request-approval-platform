@@ -149,3 +149,49 @@ Expected review focus:
 Follow-up note:
 
 - this slice also included a real robustness fix in the mock persistence layer after the expanded tests exposed queue poisoning after rejected writes
+
+## Retrospective review: what each slice's reviewer should have caught
+
+Each slice above lists "expected review focus" questions. Here are those questions answered against the merged code. Finding numbers refer to `../architecture/README.md`. All line references were verified.
+
+### Slice 2: foundation
+
+| Review question | Answer | Evidence |
+| --- | --- | --- |
+| Are the boundaries clean? | Yes for services. Three UI files import the store directly | `src/app/(app)/layout.tsx`, `src/app/(app)/notifications/page.tsx`, `src/app/login/page.tsx` |
+| Is the mock persistence isolated? | Its *API* is two functions. Its *semantics* (clone, in-place write, per-process queue) leak into every guarantee | `src/lib/data/store.ts:32-55` |
+| Do names communicate intent? | Mostly. `currentStepIndex` suggests a cursor, but nothing reads it | `grep -rn currentStepIndex src` |
+| *Should have caught* | Cookie = user id; role pools can return the requester | F10, F2 |
+
+### Slice 3: request lifecycle
+
+| Review question | Answer | Evidence |
+| --- | --- | --- |
+| Are workflow transitions explicit and safe? | Explicit, yes. Safe, no: a later-step approver can act early, and reject leaves rows `PENDING` | F1, F5 |
+| Are authorization checks centralized? | In `policy.ts`, except the download route's copy | `src/app/api/attachments/[id]/route.ts:28-36` |
+| Are audit and notification side effects consistent? | Audit, yes. Notifications skip cancelled approvers | `src/lib/services/request-service.ts:425-458` |
+| *Should have caught* | Unknown action is treated as request-changes; upload written before authz; reassign swallows errors; internal notes readable by requesters | F7, F12, F11; `src/app/api/requests/[id]/reassign/route.ts:16-20` |
+
+### Slice 4: admin, delegation, reporting
+
+| Review question | Answer | Evidence |
+| --- | --- | --- |
+| Does admin functionality bypass business rules unsafely? | Yes in two ways: rule edits accept any `steps` (including none), and delegations accept any ids and dates | `src/lib/services/admin-service.ts:36`, `:77-87`; F8 |
+| Are extensibility points clear? | Request types are config-driven, but reporting hard-codes the type and status lists | `src/lib/services/reporting-service.ts:22`, `:28` |
+| Do the docs reflect the architecture? | Not fully before this revision: validation, test status and the repository layer were overstated | corrections in `../architecture/01-major-decisions-log.md` |
+
+### Slice 5: tests
+
+| Review question | Answer | Evidence |
+| --- | --- | --- |
+| Do the tests target the highest-risk logic? | They target the right *layer*. They test the happy paths of permissions, not the abuse paths | `../architecture/09-testing-strategy-notes.md` gap table |
+| Do they avoid coupling to UI details? | Yes. They import only `src/lib` modules: policy, store and services | `tests/service-layer.test.ts:7-32` |
+| Do they isolate state cleanly? | The filesystem, yes. The clock, no: 2 tests depend on the real date | F14; `tests/service-layer.test.ts:91`, `:124` |
+
+## Suggested next slices, grounded in the findings
+
+1. **Separation of duties.** Owner check in `actOnRequest()`, requester exclusion in `resolveAssignee()` and `reassignCurrentApproval()`, with 4 new tests (F1-F4).
+2. **Terminal-state cleanup.** Mark the remaining rows `SKIPPED` on reject and request-changes, and filter the dashboard by request status (F5).
+3. **Boundary validation.** Use `zod`, already listed in `package.json`, in the 8 route files that read a body (all except logout, export and download) (F7).
+4. **Safe uploads.** Authorize before writing, add size and type limits, sanitize `Content-Disposition` (F12).
+5. **Clock injection.** Fix the two tests (F14).

@@ -68,11 +68,11 @@ What was built:
 
 Key files to inspect:
 
-- [`src/lib/services/request-service.ts`](/c:/Users/Owner/Desktop/z1/src/lib/services/request-service.ts)
-- [`src/lib/services/workflow-service.ts`](/c:/Users/Owner/Desktop/z1/src/lib/services/workflow-service.ts)
-- [`src/lib/auth/policy.ts`](/c:/Users/Owner/Desktop/z1/src/lib/auth/policy.ts)
-- [`src/app/(app)/requests/[id]/page.tsx`](/c:/Users/Owner/Desktop/z1/src/app/(app)/requests/[id]/page.tsx)
-- [`src/components/request-form.tsx`](/c:/Users/Owner/Desktop/z1/src/components/request-form.tsx)
+- [`src/lib/services/request-service.ts`](../../src/lib/services/request-service.ts)
+- [`src/lib/services/workflow-service.ts`](../../src/lib/services/workflow-service.ts)
+- [`src/lib/auth/policy.ts`](../../src/lib/auth/policy.ts)
+- [`src/app/(app)/requests/[id]/page.tsx`](../../src/app/(app)/requests/[id]/page.tsx)
+- [`src/components/request-form.tsx`](../../src/components/request-form.tsx)
 
 Why this matters:
 
@@ -101,7 +101,7 @@ Why this matters:
 
 Files added:
 
-- [`tests/service-layer.test.ts`](/c:/Users/Owner/Desktop/z1/tests/service-layer.test.ts)
+- [`tests/service-layer.test.ts`](../../tests/service-layer.test.ts)
 
 What expanded in the second testing pass:
 
@@ -115,4 +115,27 @@ Important bug the tests caught:
 
 - a rejected mutation poisoned the mock store write queue
 - later mutations could fail with the previous error instead of their own
-- the fix was applied in [`src/lib/data/store.ts`](/c:/Users/Owner/Desktop/z1/src/lib/data/store.ts)
+- the fix was applied in [`src/lib/data/store.ts`](../../src/lib/data/store.ts)
+
+## Retrospective: journal claims vs the code (added in a later review)
+
+The entries above were written during the build. Each claim below was checked against the current source. Finding numbers refer to `../architecture/README.md`.
+
+| Journal claim | Stage | Verdict | Evidence |
+| --- | --- | --- | --- |
+| "build a Next.js modular monolith" | 1 | True | `src/app` + `src/lib/services` |
+| "session-cookie auth boundary" | 1 | True as wording; the cookie holds the raw user id | `src/lib/auth/session.ts:12`, F10 |
+| "keep permissions centralized in policy helpers" | 1 | Mostly. One inline copy in the download route | `src/app/api/attachments/[id]/route.ts:28-36` |
+| "how the route handlers stay thin" | 1 | True. The longest route file is 51 lines | `wc -l src/app/api/**/route.ts` |
+| "how the mock store simulates persistence without infecting the rest of the codebase" | 1 | **Partly.** 11 files import `store.ts`, including three UI files that read the DB directly instead of through a service: `src/app/(app)/layout.tsx`, `src/app/(app)/notifications/page.tsx` and `src/app/login/page.tsx`. Every service also receives and mutates the *whole* DB object | `grep -rln "lib/data/store" src` |
+| Stage 2 feature list (login, shell, requests, rules, delegation, audit, reports, notifications) | 2 | All present. Notifications cannot be marked read | No code writes `readAt` |
+| "do comments, notifications, and audit events happen consistently for state-changing actions?" | 2 | Audit: yes, always in the same write. Notifications: not for approvers of steps cancelled by a reject | `src/lib/services/request-service.ts:425-441` |
+| "isolating test data from the live mock data directory" | 3 | True | `tests/service-layer.test.ts:38-55` |
+| "comment visibility restrictions" tested | 3 | Only *writing* is restricted and tested. Reading is not restricted (F11) | `tests/service-layer.test.ts:252-285`, `request-service.ts:189-191` |
+| "a rejected mutation poisoned the mock store write queue ... fix in store.ts" | 3 | The fix is real: `.catch(() => undefined)` at `store.ts:44`. Reproduced: a failed write followed by a good write lands. Covered only indirectly, by the comments test | `src/lib/data/store.ts:43-51` |
+
+## What the journal did not record
+
+- **No concurrency or separation-of-duties decision.** Nothing in Stages 0-3 asks whether a requester can approve their own request. The code allows it in four ways (F1-F4).
+- **The seed data shows the problem.** `req-onboarding-1` was requested by Marcus (`src/lib/data/seed-data.ts:124`), and its manager review was assigned to and approved by Marcus (`:202`, `:205`).
+- **The tests were written against a fixed date.** The delegation window in the seed ends 2026-04-02 (`seed-data.ts:324`). Two tests have depended on it ever since (F14).
